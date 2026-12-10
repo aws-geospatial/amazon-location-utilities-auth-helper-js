@@ -1,0 +1,31 @@
+name: E2E Canary
+
+# Daily check that the LATEST PUBLISHED package still installs and works the
+# way customers use it. Service health is covered by the service canaries;
+# this one catches problems in the SDK and its dependencies.
+#
+# No pull_request trigger: this is a public repo, and fork PRs must never get
+# AWS credentials. The test role also trusts only runs on main.
+on:
+  workflow_dispatch:
+  schedule:
+    # 12:00 CST (UTC-6). GitHub cron runs in UTC with no daylight saving
+    # adjustment, so this fires at 13:00 local during CDT.
+    - cron: "0 18 * * *"
+
+permissions: {}
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  canary:
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+    uses: ./.github/workflows/e2e-tests.yml
+    with:
+      package: "@aws/amazon-location-utilities-auth-helper@latest"
+      report-to-issue: true
