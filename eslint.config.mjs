@@ -31,6 +31,12 @@ export default [
     },
   },
   {
+    files: ["e2e/**/*.mjs"],
+    languageOptions: {
+      globals: globals.node,
+    },
+  },
+  {
     ignores: ["docs/**", "coverage/**", "dist/**"],
   },
   {

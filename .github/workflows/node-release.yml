@@ -6,9 +6,36 @@ on:
   workflow_dispatch:
 
 jobs:
+  # Release gate: e2e tests against an `npm pack` tarball of this commit.
+  integration:
+    permissions:
+      contents: read
+      id-token: write
+    uses: ./.github/workflows/e2e-tests.yml
+    with:
+      package: pack
+
   release:
+    needs: integration
     permissions:
       contents: write # for publishing release to GitHub
       packages: write # for publishing package to NPM
       id-token: write # for trusted publishing to NPM
     uses: aws-geospatial/github-workflows-for-amazon-location/.github/workflows/node-release.yml@main
+
+  # Post-release check: e2e tests against the exact version npm now serves.
+  # Runs only when this run published a new version. A GitHub release created
+  # with GITHUB_TOKEN doesn't trigger `on: release` workflows, so this runs
+  # here instead.
+  post-release:
+    needs: release
+    if: needs.release.outputs.published == 'false'
+    permissions:
+      contents: read
+      id-token: write
+      issues: write
+    uses: ./.github/workflows/e2e-tests.yml
+    with:
+      package: "@aws/amazon-location-utilities-auth-helper@${{ needs.release.outputs.current-version }}"
+      wait-for-publish: true
+      report-to-issue: true

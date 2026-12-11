@@ -1,0 +1,115 @@
+name: E2E Tests
+
+# Reusable workflow: runs e2e/authHelper.e2e.mjs on each supported Node.js LTS
+# line against one install source. Called by node-release.yml (release gate
+# and post-release check) and e2e.yml (daily canary).
+#
+# Credentials come from the test AWS account through the
+# auth-helper-js-ci-github role, which trusts only workflow runs on main. Never
+# call this from a pull_request or pull_request_target workflow: this is a
+# public repo, and fork code must never run with these credentials.
+on:
+  workflow_call:
+    inputs:
+      package:
+        description: >-
+          "pack" to test an `npm pack` tarball built from this commit, or an npm
+          package spec such as @aws/amazon-location-utilities-auth-helper@latest
+        type: string
+        required: true
+      wait-for-publish:
+        description: Wait until npm serves `package` before installing it (for a version that was just published)
+        type: boolean
+        default: false
+      report-to-issue:
+        description: Open or update a rolling GitHub issue on failure, and close it on success
+        type: boolean
+        default: false
+
+permissions: {}
+
+jobs:
+  e2e:
+    name: e2e (Node.js ${{ matrix.node-version }})
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    strategy:
+      fail-fast: false
+      matrix:
+        # Node.js LTS lines (Active and Maintenance). Update when a new LTS line
+        # starts in October or an old one reaches end of life in April:
+        # https://nodejs.org/en/about/previous-releases
+        node-version: ["22.x", "24.x", "26.x"]
+    env:
+      PACKAGE: ${{ inputs.package }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Use Node.js ${{ matrix.node-version }}
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node-version }}
+
+      # Runs before any credentials exist in the job.
+      - name: Pack this commit
+        id: pack
+        if: inputs.package == 'pack'
+        run: |
+          npm ci
+          npm run build
+          tarball="$(npm pack --silent --pack-destination "$RUNNER_TEMP" | tail -n 1)"
+          echo "spec=$RUNNER_TEMP/$tarball" >> "$GITHUB_OUTPUT"
+
+      - name: Wait for npm to serve ${{ inputs.package }}
+        if: inputs.wait-for-publish
+        run: |
+          for attempt in $(seq 1 20); do
+            if npm view "$PACKAGE" version >/dev/null 2>&1; then
+              echo "npm serves $PACKAGE"
+              exit 0
+            fi
+            echo "Attempt $attempt: npm does not serve $PACKAGE yet, retrying in 30s"
+            sleep 30
+          done
+          echo "::error::npm still does not serve $PACKAGE after 10 minutes"
+          exit 1
+
+      - name: Read test configuration
+        id: config
+        # Pinned to a commit SHA, unlike the other actions in this repo, because
+        # this step runs with the test role's credentials and reads the API key.
+        # A branch or tag reference would run any later change to the shared
+        # repo in this job without review here. To take an update, bump the SHA
+        # in a PR, so the release gate tests it first.
+        uses: aws-geospatial/github-workflows-for-amazon-location/.github/actions/test-credentials@66f29aced6c94a7d5e6f8f7748c69ba8fd47d5e9
+        with:
+          account-id: ${{ vars.TEST_AWS_ACCOUNT_ID }}
+          role-name: auth-helper-js-ci-github
+          parameters: |
+            /geospatial-sdk-tests/shared/identity-pool-id
+            /geospatial-sdk-tests/shared/tracker-name
+            /geospatial-sdk-tests/shared/geofence-collection-name
+          api-key-arn-parameter: /geospatial-sdk-tests/shared/api-key-arn
+
+      - name: Run e2e tests
+        env:
+          AWS_REGION: us-east-1
+          API_KEY: ${{ steps.config.outputs.api-key }}
+          IDENTITY_POOL_ID: ${{ fromJSON(steps.config.outputs.values)['identity-pool-id'] }}
+          TRACKER_NAME: ${{ fromJSON(steps.config.outputs.values)['tracker-name'] }}
+          GEOFENCE_COLLECTION_NAME: ${{ fromJSON(steps.config.outputs.values)['geofence-collection-name'] }}
+          PACKAGE_SPEC: ${{ steps.pack.outputs.spec || inputs.package }}
+        run: bash scripts/run-e2e.sh "$PACKAGE_SPEC"
+
+  report:
+    needs: e2e
+    if: always() && inputs.report-to-issue
+    permissions:
+      issues: write
+    uses: aws-geospatial/github-workflows-for-amazon-location/.github/workflows/e2e-failure-issue.yml@main
+    with:
+      result: ${{ needs.e2e.result }}
+      package: ${{ inputs.package }}
+      title: E2E tests failing against the published auth helper
