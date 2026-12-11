@@ -24,8 +24,19 @@ jobs:
     permissions:
       contents: read
       id-token: write
-      issues: write
     uses: ./.github/workflows/e2e-tests.yml
     with:
       package: "@aws/amazon-location-utilities-auth-helper@latest"
-      report-to-issue: true
+
+  # A separate job, so only this job gets issues: write, not the job that
+  # holds the test credentials.
+  report:
+    needs: canary
+    if: always()
+    permissions:
+      issues: write
+    uses: aws-geospatial/github-workflows-for-amazon-location/.github/workflows/e2e-failure-issue.yml@main
+    with:
+      result: ${{ needs.canary.result }}
+      package: "@aws/amazon-location-utilities-auth-helper@latest"
+      title: E2E tests failing against the published auth helper

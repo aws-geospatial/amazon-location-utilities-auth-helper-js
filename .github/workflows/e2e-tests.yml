@@ -21,10 +21,6 @@ on:
         description: Wait until npm serves `package` before installing it (for a version that was just published)
         type: boolean
         default: false
-      report-to-issue:
-        description: Open or update a rolling GitHub issue on failure, and close it on success
-        type: boolean
-        default: false
 
 permissions: {}
 
@@ -102,14 +98,3 @@ jobs:
           GEOFENCE_COLLECTION_NAME: ${{ fromJSON(steps.config.outputs.values)['geofence-collection-name'] }}
           PACKAGE_SPEC: ${{ steps.pack.outputs.spec || inputs.package }}
         run: bash scripts/run-e2e.sh "$PACKAGE_SPEC"
-
-  report:
-    needs: e2e
-    if: always() && inputs.report-to-issue
-    permissions:
-      issues: write
-    uses: aws-geospatial/github-workflows-for-amazon-location/.github/workflows/e2e-failure-issue.yml@main
-    with:
-      result: ${{ needs.e2e.result }}
-      package: ${{ inputs.package }}
-      title: E2E tests failing against the published auth helper

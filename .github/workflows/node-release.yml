@@ -33,9 +33,18 @@ jobs:
     permissions:
       contents: read
       id-token: write
-      issues: write
     uses: ./.github/workflows/e2e-tests.yml
     with:
       package: "@aws/amazon-location-utilities-auth-helper@${{ needs.release.outputs.current-version }}"
       wait-for-publish: true
-      report-to-issue: true
+
+  post-release-report:
+    needs: [release, post-release]
+    if: always() && needs.release.outputs.published == 'false'
+    permissions:
+      issues: write
+    uses: aws-geospatial/github-workflows-for-amazon-location/.github/workflows/e2e-failure-issue.yml@main
+    with:
+      result: ${{ needs.post-release.result }}
+      package: "@aws/amazon-location-utilities-auth-helper@${{ needs.release.outputs.current-version }}"
+      title: E2E tests failing against the published auth helper
